@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChronosDAG | Persistent Context Engine</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #0a0c10;
+            --panel: rgba(22, 27, 34, 0.8);
+            --border: rgba(48, 54, 61, 1);
+            --accent: #3fb950;
+            --accent-glow: rgba(63, 185, 80, 0.2);
+            --text: #c9d1d9;
+            --text-dim: #8b949e;
+            --incident: #f85149;
+            --incident-glow: rgba(248, 81, 73, 0.15);
+            --topology: #1f6feb;
+            --topology-glow: rgba(31, 111, 235, 0.15);
+            --font-main: 'Outfit', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: var(--font-main);
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- Header --- */
+        header {
+            height: 60px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            padding: 0 24px;
+            justify-content: space-between;
+            background: rgba(10, 12, 16, 0.9);
+            backdrop-filter: blur(10px);
+            z-index: 100;
+        }
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-weight: 700;
+            font-size: 1.2rem;
+            letter-spacing: -0.02em;
+            color: #fff;
+        }
+        .logo span { color: var(--accent); }
+        
+        .stats {
+            display: flex;
+            gap: 24px;
+            font-size: 0.85rem;
+        }
+        .stat-item { display: flex; align-items: center; gap: 8px; }
+        .stat-val { font-family: var(--font-mono); font-weight: 500; color: #fff; }
+        .stat-label { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.7rem; }
+
+        /* --- Main Layout --- */
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 350px 1fr 400px;
+            gap: 1px;
+            background-color: var(--border);
+            overflow: hidden;
+        }
+
+        section {
+            background-color: var(--bg);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .pane-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--text-dim);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* --- Left: Event Stream --- */
+        #event-stream {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            scrollbar-width: thin;
+            scrollbar-color: var(--border) transparent;
+        }
+        .event-card {
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--panel);
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            position: relative;
+            animation: slideIn 0.3s ease-out;
+        }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        
+        .event-meta { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 0.65rem; color: var(--text-dim); }
+        .kind-tag { padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 0.6rem; color: #fff; }
+        .kind-topology { background: var(--topology); }
+        .kind-deploy { background: #8957e5; }
+        .kind-alert { background: var(--incident); }
+        .kind-metric { background: #d29922; }
+        .kind-system { background: #30363d; border: 1px dashed var(--text-dim); }
+
+        .event-body { color: #fff; line-height: 1.4; word-break: break-all; }
+
+        /* --- Center: Topology Map --- */
+        #topology-viewport {
+            flex: 1;
+            position: relative;
+            background-image: radial-gradient(var(--border) 1px, transparent 1px);
+            background-size: 30px 30px;
+            overflow: hidden;
+            cursor: grab;
+        }
+        /* Topology Graph */
+        .topology-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        .node-circle {
+            fill: #444;
+            stroke: #666;
+            stroke-width: 1.5px;
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .node.active .node-circle {
+            fill: #4ecdc4;
+            stroke: #fff;
+            stroke-width: 3px;
+            filter: drop-shadow(0 0 8px rgba(78, 205, 196, 0.8));
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0% { r: 18; stroke-opacity: 1; }
+            50% { r: 22; stroke-opacity: 0.5; }
+            100% { r: 18; stroke-opacity: 1; }
+        }
+        .node-label {
+            fill: #bbb;
+            font-size: 11px;
+            font-weight: 500;
+            pointer-events: none;
+            text-anchor: middle;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+        }
+        .node.active .node-label {
+            fill: #fff;
+            font-size: 13px;
+            font-weight: 700;
+        }
+        .node-sublabel { fill: var(--text-dim); font-size: 9px; pointer-events: none; text-anchor: middle; }
+        .edge-line { stroke: var(--border); stroke-width: 1.5; marker-end: url(#arrowhead); }
+
+        /* --- Right: Context Panel --- */
+        #context-pane {
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .reconstruction-card {
+            background: linear-gradient(145deg, rgba(31, 111, 235, 0.05), transparent);
+            border: 1px solid var(--topology);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 24px;
+            display: none; /* Shown when reconstruction happens */
+        }
+        .reconstruction-card.active { display: block; animation: pulseBorder 2s infinite; }
+        @keyframes pulseBorder { 0% { border-color: var(--topology); } 50% { border-color: #58a6ff; } 100% { border-color: var(--topology); } }
+
+        .ctx-header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+        .confidence-ring { width: 50px; height: 50px; position: relative; flex-shrink: 0; }
+        .confidence-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; }
+
+        .causal-chain {
+            margin: 20px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .causal-step {
+            display: flex;
+            gap: 12px;
+            position: relative;
+        }
+        .causal-step::before {
+            content: '';
+            position: absolute;
+            left: 14px;
+            top: 30px;
+            bottom: -20px;
+            width: 2px;
+            background: var(--border);
+        }
+        .causal-step:last-child::before { display: none; }
+        .step-icon { width: 30px; height: 30px; border-radius: 50%; background: var(--border); display: flex; align-items: center; justify-content: center; font-size: 0.8rem; z-index: 1; }
+        .step-content { flex: 1; }
+        .step-title { font-weight: 600; font-size: 0.85rem; color: #fff; margin-bottom: 2px; }
+        .step-desc { font-size: 0.75rem; color: var(--text-dim); }
+
+        .incident-matches { margin-top: 24px; }
+        .match-card {
+            padding: 12px;
+            background: rgba(248, 81, 73, 0.05);
+            border-left: 3px solid var(--incident);
+            margin-bottom: 12px;
+            border-radius: 0 6px 6px 0;
+        }
+        .match-title { font-weight: 600; font-size: 0.8rem; color: #fff; margin-bottom: 4px; display: flex; justify-content: space-between; }
+        .match-desc { font-size: 0.7rem; color: var(--text-dim); line-height: 1.4; }
+
+        .btn-group {
+            margin-top: auto;
+            padding: 20px;
+            border-top: 1px solid var(--border);
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+        button {
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--panel);
+            color: #fff;
+            font-family: var(--font-main);
+            font-weight: 600;
+            font-size: 0.8rem;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        button:hover { background: #30363d; border-color: var(--text-dim); }
+        button.primary { background: var(--accent); border-color: var(--accent); color: #000; }
+        button.primary:hover { background: #46df5d; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* --- Overlays --- */
+        #empty-state {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-dim);
+            gap: 16px;
+            pointer-events: none;
+            transition: opacity 0.5s;
+        }
+        #empty-state.hidden { opacity: 0; }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="logo">CHRONOS<span>DAG</span></div>
+    <div class="stats">
+        <div class="stat-item">
+            <span class="stat-label">Events</span>
+            <span class="stat-val" id="stat-events">0</span>
+        </div>
+        <div class="stat-item">
+            <span class="stat-label">Services</span>
+            <span class="stat-val" id="stat-services">0</span>
+        </div>
+        <div class="stat-item">
+            <span class="stat-label">Latency</span>
+            <span class="stat-val" id="stat-latency">0.00ms</span>
+        </div>
+        <div class="stat-item">
+            <span class="stat-label">Renames</span>
+            <span class="stat-val" id="stat-renames">0</span>
+        </div>
+    </div>
+</header>
+
+<main>
+    <!-- Pane 1: Event Ingestion -->
+    <section>
+        <div class="pane-header">Live Telemetry Feed <span id="status-dot" style="color:var(--text-dim)">● Idle</span></div>
+        <div id="event-stream"></div>
+    </section>
+
+    <!-- Pane 2: AC-DAG Visualizer -->
+    <section>
+        <div class="pane-header">Logical Topology Slice (Real-time)</div>
+        <div id="topology-viewport">
+            <div id="empty-state">
+                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                <p>No active topology. Load scenario to begin.</p>
+            </div>
+            <svg id="topology-svg">
+                <defs>
+                    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="20" refY="3.5" orient="auto">
+                        <polygon points="0 0, 10 3.5, 0 7" fill="rgba(48, 54, 61, 1)" />
+                    </marker>
+                </defs>
+                <g id="edges-layer"></g>
+                <g id="nodes-layer"></g>
+            </svg>
+        </div>
+    </section>
+
+    <!-- Pane 3: Reconstruction Engine -->
+    <section id="context-pane">
+        <div class="pane-header">Context Reconstruction</div>
+        
+        <div id="reconstruction-result" class="reconstruction-card">
+            <div class="ctx-header">
+                <div class="confidence-ring">
+                    <svg viewBox="0 0 36 36" style="width:100%;height:100%">
+                        <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--border)" stroke-width="3" />
+                        <path id="conf-path" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="0, 100" stroke-linecap="round" />
+                    </svg>
+                    <div class="confidence-text" id="conf-val">0%</div>
+                </div>
+                <div>
+                    <h2 style="font-size:1rem;color:#fff" id="ctx-target">Billing Service</h2>
+                    <p style="font-size:0.75rem;color:var(--text-dim)" id="ctx-ts">Incident at 14:32:11Z</p>
+                </div>
+            </div>
+
+            <p id="ctx-explain" style="font-size:0.8rem;line-height:1.5;margin-bottom:20px"></p>
+
+            <h3 style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-dim);margin-bottom:12px">Causal Error Pathway</h3>
+            <div class="causal-chain" id="causal-chain"></div>
+
+            <div class="incident-matches">
+                <h3 style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-dim);margin-bottom:12px">Historical Correlations</h3>
+                <div id="matches-list"></div>
+            </div>
+
+            <div class="remediations" style="margin-top:24px">
+                <h3 style="font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;color:var(--text-dim);margin-bottom:12px">Suggested Remediations</h3>
+                <div id="rem-list" style="display:flex;flex-direction:column;gap:8px"></div>
+            </div>
+        </div>
+
+        <div id="reconstruct-placeholder" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--text-dim);text-align:center;padding:40px">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:16px;opacity:0.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+            <p>Waiting for Incident Signal...</p>
+            <p style="font-size:0.7rem;margin-top:8px">Context will be reconstructed across topology drifts automatically.</p>
+        </div>
+
+        <div class="btn-group">
+            <button onclick="loadHistory()" id="btn-load">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                Load History
+            </button>
+            <button class="primary" onclick="runIncident()" id="btn-incident">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+                Trigger Incident
+            </button>
+        </div>
+    </section>
+</main>
+
+<script>
+    const streamEl = document.getElementById('event-stream');
+    const topoLayer = document.getElementById('nodes-layer');
+    const edgeLayer = document.getElementById('edges-layer');
+    const statusDot = document.getElementById('status-dot');
+    
+    let isRunning = false;
+
+    // --- SSE Connection ---
+    const source = new EventSource('/api/stream');
+    source.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        if (data.kind === '__connected__') {
+            console.log("Connected to ChronosDAG stream");
+            return;
+        }
+        if (data.kind === '__heartbeat__') return;
+
+        if (data.kind === '__system__') {
+            addEventToStream(data);
+            return;
+        }
+
+        if (data.kind === '__context__') {
+            showReconstruction(data.context, data.signal, data.latency_ms);
+            return;
+        }
+
+        addEventToStream(data);
+        updateTopology();
+        updateStats();
+    };
+
+    function addEventToStream(ev) {
+        const div = document.createElement('div');
+        div.className = 'event-card';
+        const ts = ev.ts ? ev.ts.split('T')[1].replace('Z', '') : '';
+        const kindClass = `kind-${ev.kind.replace('__', '').toLowerCase()}`;
+        
+        let body = '';
+        if (ev.kind === '__system__') {
+            body = `<span style="color:var(--accent)">${ev.msg}</span>`;
+        } else if (ev.kind === 'topology') {
+            body = `${ev.change.toUpperCase()}: ${ev.from || ev.src} → ${ev.to || ev.dst}`;
+        } else if (ev.kind === 'deploy') {
+            body = `DEPLOY: ${ev.service} v${ev.version}`;
+        } else if (ev.kind === 'incident_signal') {
+            body = `🚨 INCIDENT: ${ev.trigger}`;
+            div.style.borderColor = 'var(--incident)';
+            div.style.background = 'var(--incident-glow)';
+        } else {
+            body = JSON.stringify(ev.data || ev).substring(0, 80);
+        }
+
+        div.innerHTML = `
+            <div class="event-meta">
+                <span class="kind-tag ${kindClass}">${ev.kind.toUpperCase()}</span>
+                <span>${ts}</span>
+            </div>
+            <div class="event-body">${body}</div>
+        `;
+        streamEl.prepend(div);
+        if (streamEl.children.length > 50) streamEl.lastChild.remove();
+    }
+
+    // --- API Calls ---
+    async function loadHistory() {
+        document.getElementById('btn-load').disabled = true;
+        statusDot.innerHTML = '● Loading...';
+        statusDot.style.color = 'var(--topology)';
+        await fetch('/api/scenario/load_history', { method: 'POST' });
+    }
+
+    async function runIncident() {
+        document.getElementById('btn-incident').disabled = true;
+        await fetch('/api/scenario/run_incident', { method: 'POST' });
+    }
+
+    async function updateStats() {
+        const res = await fetch('/api/stats');
+        const s = await res.json();
+        document.getElementById('stat-events').innerText = s.events_ingested;
+        document.getElementById('stat-services').innerText = s.services;
+        document.getElementById('stat-latency').innerText = s.latency_ms.toFixed(2) + 'ms';
+        document.getElementById('stat-renames').innerText = s.renames;
+        
+        if (s.status === 'ready') {
+            statusDot.innerHTML = '● Ready';
+            statusDot.style.color = 'var(--accent)';
+            document.getElementById('btn-load').disabled = false;
+            document.getElementById('btn-incident').disabled = false;
+        } else if (s.status === 'loading') {
+            statusDot.innerHTML = '● Loading...';
+            statusDot.style.color = 'var(--topology)';
+        } else if (s.status === 'incident') {
+            statusDot.innerHTML = '● Reconstructing...';
+            statusDot.style.color = 'var(--incident)';
+        }
+    }
+
+    // --- Topology Visualization ---
+    async function updateTopology() {
+        const res = await fetch('/api/topology');
+        const dag = await res.json();
+        if (dag.nodes.length > 0) {
+            document.getElementById('empty-state').classList.add('hidden');
+        }
+        renderGraph(dag);
+    }
+
+    function renderGraph(dag) {
+        const viewport = document.getElementById('topology-viewport');
+        const width = viewport.offsetWidth;
+        const height = viewport.offsetHeight;
+        
+        // Simple Force-like layout (Circular for 12 services)
+        const nodes = dag.nodes;
+        const radius = Math.min(width, height) * 0.35;
+        const centerX = width / 2;
+        const centerY = height / 2;
+
+        const nodeMap = {};
+        topoLayer.innerHTML = '';
+        edgeLayer.innerHTML = '';
+
+        nodes.forEach((n, i) => {
+            const angle = (i / nodes.length) * 2 * Math.PI;
+            const x = centerX + radius * Math.cos(angle);
+            const y = centerY + radius * Math.sin(angle);
+            nodeMap[n.id] = { x, y };
+
+            const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+            g.setAttribute('class', 'node' + (n.active ? ' active' : ''));
+            
+            const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            circle.setAttribute('cx', x);
+            circle.setAttribute('cy', y);
+            circle.setAttribute('r', 18);
+            circle.setAttribute('class', 'node-circle');
+            
+            const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            label.setAttribute('x', x);
+            label.setAttribute('y', y + 35);
+            label.setAttribute('class', 'node-label');
+            label.textContent = n.label;
+
+            const sub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            sub.setAttribute('x', x);
+            sub.setAttribute('y', y + 46);
+            sub.setAttribute('class', 'node-sublabel');
+            sub.textContent = n.logical_id.substring(0, 8);
+
+            g.appendChild(circle);
+            g.appendChild(label);
+            g.appendChild(sub);
+            topoLayer.appendChild(g);
+        });
+
+        dag.edges.forEach(e => {
+            const s = nodeMap[e.source];
+            const t = nodeMap[e.target];
+            if (s && t) {
+                const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                line.setAttribute('x1', s.x);
+                line.setAttribute('y1', s.y);
+                line.setAttribute('x2', t.x);
+                line.setAttribute('y2', t.y);
+                line.className = 'edge-line';
+                edgeLayer.appendChild(line);
+            }
+        });
+    }
+
+    // --- Context Display ---
+    function showReconstruction(ctx, signal, ms) {
+        document.getElementById('reconstruct-placeholder').style.display = 'none';
+        const card = document.getElementById('reconstruction-result');
+        card.classList.add('active');
+
+        document.getElementById('ctx-target').innerText = signal.service.toUpperCase();
+        document.getElementById('ctx-ts').innerText = `Incident Signal at ${signal.ts.split('T')[1]}`;
+        document.getElementById('ctx-explain').innerText = ctx.explain;
+        
+        const conf = Math.round(ctx.confidence * 100);
+        document.getElementById('conf-val').innerText = conf + '%';
+        document.getElementById('conf-path').setAttribute('stroke-dasharray', `${conf}, 100`);
+
+        // Causal Chain
+        const chainEl = document.getElementById('causal-chain');
+        chainEl.innerHTML = '';
+        ctx.causal_chain.forEach((edge, i) => {
+            const step = document.createElement('div');
+            step.className = 'causal-step';
+            step.innerHTML = `
+                <div class="step-icon">${i + 1}</div>
+                <div class="step-content">
+                    <div class="step-title">${edge.cause_event_id.split(':')[0].toUpperCase()}: ${edge.cause_event_id.split(':').slice(1).join(' ')}</div>
+                    <div class="step-desc">Detected ${edge.effect_event_id.split(':')[0]} effect on ${edge.effect_event_id.split(':').slice(1).join(' ')}</div>
+                </div>
+            `;
+            chainEl.appendChild(step);
+        });
+
+        // Matches
+        const matchesEl = document.getElementById('matches-list');
+        matchesEl.innerHTML = '';
+        ctx.similar_past_incidents.forEach(m => {
+            const div = document.createElement('div');
+            div.className = 'match-card';
+            div.innerHTML = `
+                <div class="match-title">${m.incident_id} <span>${Math.round(m.similarity*100)}% Match</span></div>
+                <div class="match-desc">${m.rationale}</div>
+            `;
+            matchesEl.appendChild(div);
+        });
+
+        // Remediations
+        const remEl = document.getElementById('rem-list');
+        remEl.innerHTML = '';
+        ctx.suggested_remediations.forEach(r => {
+            const btn = document.createElement('div');
+            btn.style.cssText = 'padding:10px;border:1px solid var(--border);border-radius:6px;background:rgba(255,255,255,0.03);font-size:0.75rem';
+            btn.innerHTML = `
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+                    <span style="font-weight:600;color:var(--accent)">${r.action.toUpperCase()}</span>
+                    <span style="color:var(--text-dim)">${Math.round(r.confidence*100)}% conf</span>
+                </div>
+                <div style="color:var(--text-dim)">Target: ${r.target} | Prev Outcome: ${r.historical_outcome}</div>
+            `;
+            remEl.appendChild(btn);
+        });
+    }
+
+    // Initial load
+    updateStats();
+    updateTopology();
+</script>
+
+</body>
+</html>
